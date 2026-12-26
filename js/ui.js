@@ -2,19 +2,20 @@
 const $ = i => document.getElementById(i), G = Game, R = G.ROLES, N = [1, 2, 3, 4];
 const load = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch (e) { return { ...d }; } };
 const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
-const VERSION = 'v0.2.0';
+const VERSION = 'v0.3.0';
 const NEWS = [
+  { d: '2026-12-26', t: 'v0.3.0 雙人連線', b: '可以跟朋友對戰了：創建房間，把連結傳給他就能一起玩。對局中可以用喊話按鈕互相放話。斷線後重新打開連結可以接回來。' },
   { d: '2026-12-26', t: 'v0.2.0 搬進公寓', b: '全新畫面：四格變成公寓的四扇窗，12 個角色和 3 個對手都有自己的樣子。新增背景音樂、音效、新手教學、圖鑑、設定。對局中會列出對手用過哪些能力。規則沒有改變。' },
   { d: '2026-12-26', t: 'v0.1.0 第一個測試版', b: '12 個角色、3 種個性的電腦對手、推理筆記。' },
 ];
-var Cfg = load('fw-cfg', { music: 45, sfx: 70, fs: 1, speed: 2, auto: true, anim: true });
+var Cfg = load('fw-cfg', { music: 45, sfx: 70, fs: 1, speed: 2, auto: true, anim: true, name: '', av: 0 });
 let D = load('fw-save', { S: null, persona: 0, team: [0, 3, 5, 9], notes: {}, rec: { n: 0, w: 0 } }), ui = {}, view = 'menu', timer = 0, seen = 0, tutAt = 0;
 const saveCfg = () => { store('fw-cfg', Cfg); document.documentElement.style.setProperty('--fs', Cfg.fs); document.body.classList.toggle('calm', !Cfg.anim); Sound.volumes(); };
-const save = () => store('fw-save', D);
+const save = () => store('fw-save', On.role ? { ...D, S: On.solo().S, notes: On.solo().notes } : D); // 連線時不蓋掉單機的存檔
 const toast = t => { const x = $('toast'); x.textContent = t; x.classList.add('on'); clearTimeout(x._t); x._t = setTimeout(() => x.classList.remove('on'), 2200); };
 
 // ---------- 文字 ----------
-const chip = r => R[r].n, col = c => G.COLORS[c] + '色', foe = () => G.PERSONA[D.persona].n, who = w => w === 0 ? '你' : foe();
+const chip = r => R[r].n, col = c => G.COLORS[c] + '色', foe = () => On.role ? (On.foe ? On.foe.name : '對手') : G.PERSONA[D.persona].n, who = w => w === 0 ? '你' : foe();
 const argT = (r, a) => { switch (R[r].ask) { case 'roles3': case 'roles2': return a.map(chip).join('、'); case 'role': return chip(a); case 'color': return col(a); case 'slot': case 'own1': return a + 1 + ' 號窗'; } return ''; };
 const HALF = { f: '在前兩格', b: '在後兩格', n: '不在' };
 function ansT(r, a, o) { if (o.idk) return '不知道'; if (o.none) return '那格已經出局'; switch (r) { case 0: return `有 ${o.n} 個`; case 1: return `${o.yes ? '有' : '沒有'}${chip(o.r)}`; case 2: return `${col(a)}有 ${o.n} 個`; case 3: return `${chip(a)}${HALF[o.h]}`; case 4: return o.s < 0 ? `沒有可以回答的${col(a)}` : `${o.s + 1} 號窗是${col(a)}`; case 5: return `${a + 1} 號窗是${col(o.c)}`; } }
@@ -52,16 +53,21 @@ $('dlg').addEventListener('close', () => { if (view === 'play') render(); }); $(
 function menu() {
   view = 'menu'; clearTimeout(timer); Sound.tense(false);
   $('app').innerHTML = `<main id="menu"><div class="side"><h1>四格心戰</h1><p>四扇窗，四個人。打聽、假裝、質疑，猜出對手每扇窗後面是誰。</p>
-<div class="big">${D.S && !D.S.over ? `<button class="go" data-go="resume">繼續對局<small>對${foe()}，第 ${D.S.round} 輪</small></button>` : ''}<button class="${D.S && !D.S.over ? '' : 'go'}" data-go="setup">單機遊玩<small>對電腦</small></button><button data-go="tut">新手教學<small>約 2 分鐘</small></button><button data-go="soon" aria-disabled="true" style="opacity:.55">雙人連線<small>尚未開放</small></button></div>
+<div class="big">${D.S && !D.S.over ? `<button class="go" data-go="resume">繼續對局<small>對${foe()}，第 ${D.S.round} 輪</small></button>` : ''}<button class="${D.S && !D.S.over ? '' : 'go'}" data-go="setup">單機遊玩<small>對電腦</small></button><button data-go="tut">新手教學<small>約 2 分鐘</small></button><button data-go="online">雙人連線<small>跟朋友對戰</small></button></div>
 <div class="row" style="margin-top:6px"><button class="ghost" data-go="codex">圖鑑</button><button class="ghost" data-go="settings">設定</button><button class="ghost" data-go="news">公告</button></div><p class="mut">${VERSION} 測試版${D.rec.n ? `，已玩 ${D.rec.n} 局，贏 ${D.rec.w} 局` : ''}</p></div><div class="art">${Art.title()}</div></main>`;
 }
+const leaveAsk = () => open('離開房間？', `<p>${On.S && !On.S.over ? '這局會直接結束，不會保存。' : '房間會關閉，要再玩得重新開房間。'}</p><div class="row"><button class="go" data-go="close">留下來</button><button data-go="leaveYes">離開</button></div>`);
 const top_ = x => `<header class="top"><b>四格心戰</b>${x}</header>`;
 const GO = {
-  menu, setup, soon: () => toast('雙人連線還沒開放'), resume: () => { view = 'play'; ui = {}; seen = D.S.log.length; render(); },
+  menu: () => On.role ? leaveAsk() : menu(), setup, resume: () => { view = 'play'; ui = {}; seen = D.S.log.length; render(); },
   codex: () => open('圖鑑', G.COLORS.map((c, i) => `<h3>${c}色：${G.KIND[i]}</h3><div class="codex">${R.map((k, r) => k.c === i ? roleCard(r) : '').join('')}</div>`).join('')),
   news: () => open('公告', NEWS.map(n => `<div><h3>${n.t}</h3><p class="mut">${n.d}</p><p>${n.b}</p></div>`).join('')),
-  settings, pause: () => open('選單', `<button class="go" data-go="close">繼續遊戲</button><button data-go="codex">圖鑑</button><button data-go="rules">規則</button><button data-go="settings">設定</button><button data-go="restart">換隊伍重新開局</button><button data-go="menu2">回到主畫面</button><p class="mut">回到主畫面時，這局會保留，可以再繼續。</p>`, 'menuL'),
-  close, menu2: () => { view = 'menu'; close(); menu(); }, restart: () => { view = 'setup'; D.S = null; close(); setup(); }, again: () => start(),
+  settings, pause: () => open('選單', On.role ? `<button class="go" data-go="close">繼續遊戲</button><button data-go="codex">圖鑑</button><button data-go="rules">規則</button><button data-go="settings">設定</button><button data-go="leave">離開房間</button><p class="mut">連線對局不會暫停，對手還在等你。</p>` : `<button class="go" data-go="close">繼續遊戲</button><button data-go="codex">圖鑑</button><button data-go="rules">規則</button><button data-go="settings">設定</button><button data-go="restart">換隊伍重新開局</button><button data-go="menu2">回到主畫面</button><p class="mut">回到主畫面時，這局會保留，可以再繼續。</p>`, 'menuL'),
+  close, menu2: () => { view = 'menu'; close(); menu(); }, restart: () => { view = 'setup'; D.S = null; close(); setup(); }, again: () => On.role ? GO.restart() : start(),
+  online: () => open('雙人連線', `<div class="set"><label for="nick">你的名字</label><input type="text" id="nick" maxlength="10" value="${Cfg.name}" placeholder="最多 10 個字" autocomplete="off"></div><div class="set"><span>你的樣子</span><div class="row">${[0, 1, 2].map(i => `<button class="av" data-av="${i}" aria-label="樣子 ${i + 1}" aria-pressed="${(Cfg.av || 0) === i}">${Art.foe(i)}</button>`).join('')}</div></div><div class="set"><span>開新房間</span><div class="row"><button class="go" data-go="mkroom">創建房間</button></div></div><div class="set"><label for="code">加入朋友的房間</label><div class="row"><input type="text" id="code" maxlength="5" value="${On.room() || ''}" placeholder="5 碼房號" autocomplete="off" autocapitalize="characters" style="width:8.5em"><button class="${On.room() ? 'go' : ''}" data-go="join">加入房間</button></div></div>`),
+  mkroom: () => { view = 'setup'; close(); On.host(); }, join: () => { const c = $('code').value.trim(); if (c.length !== 5) return toast('房號是 5 個英文或數字'); view = 'setup'; close(); On.join(c); },
+  leave: () => leaveAsk(), leaveYes: () => { On.leave(); view = 'menu'; if ($('dlg').open) close(); menu(); }, ready: () => On.toggle(),
+  link: () => (navigator.clipboard ? navigator.clipboard.writeText(On.link()) : Promise.reject()).then(() => toast('已複製連結，傳給朋友吧'), () => toast('無法自動複製，請長按連結複製')),
   rules: () => open('規則', `<ul class="tut" style="gap:6px"><li>先讓對手 4 個角色全部出局就贏。</li><li>輪到你時，用一個能力，或猜一扇窗是誰。</li><li>角色和位置都對才算猜中。猜錯時，對方會說「有，但位置錯」或「沒有」，然後偷看你一格。</li><li>沒有的角色也能假裝來用。被抓到，要翻開自己一格。</li><li>質疑錯了，換質疑的人翻開一格。</li><li>翻開的角色還能用能力，但對手已經知道他是誰。</li><li>打滿 ${G.MAX_ROUND} 輪，剩下角色多的人贏。</li></ul>`),
   tut: () => { tutAt = 0; tut(); }, tutN: () => { tutAt++; tut(); }, tutP: () => { tutAt--; tut(); }, tutGo: () => { D.persona = 0; D.team = [0, 3, 5, 9]; view = 'x'; close(); start(); },
 };
@@ -83,9 +89,14 @@ function settings() {
 // ---------- 準備 ----------
 function setup() {
   view = 'setup'; clearTimeout(timer); const left = 4 - D.team.length;
-  $('app').innerHTML = top_('<button class="ghost" data-go="menu">回主畫面</button>') + `<main class="wrap"><section><h2>今晚的對手</h2><div class="foes">${G.PERSONA.map((p, i) => `<button data-p="${i}" aria-pressed="${D.persona === i}"><div>${Art.foe(i)}</div><div><b>${p.n}</b>${p.d}</div></button>`).join('')}</div></section>
-<section><div class="row" style="margin-bottom:12px"><h2>誰住進你的公寓</h2><button class="ghost" data-x="rand">隨機</button><button class="ghost" data-x="clear">清空</button><button class="go" data-x="start" ${left ? 'disabled' : ''} style="margin-left:auto;font-size:1.15rem;padding-inline:32px">${left ? `還要選 ${left} 個` : '開始對局'}</button></div><div class="facade" style="max-width:640px">${N.map((_, i) => wn(D.team[i] ?? null, i, { empty: 1 })).join('')}</div><p class="mut" style="margin-top:14px">點角色依序住進 1～4 號，再點一次搬走。帶一兩個紅色或黃色，才有辦法打聽對手。</p></section>
+  $('app').innerHTML = top_(`<button class="ghost" data-go="menu">${On.role ? '離開房間' : '回主畫面'}</button>`) + `<main class="wrap">${On.role ? roomHtml() : `<section><h2>今晚的對手</h2><div class="foes">${G.PERSONA.map((p, i) => `<button data-p="${i}" aria-pressed="${D.persona === i}"><div>${Art.foe(i)}</div><div><b>${p.n}</b>${p.d}</div></button>`).join('')}</div></section>`}
+<section><div class="row" style="margin-bottom:12px"><h2>誰住進你的公寓</h2><button class="ghost" data-x="rand">隨機</button><button class="ghost" data-x="clear">清空</button><button class="go" ${On.role ? 'data-go="ready"' : 'data-x="start"'} ${left || (On.role && !On.up) ? 'disabled' : ''} style="margin-left:auto;font-size:1.15rem;padding-inline:32px">${left ? `還要選 ${left} 個` : !On.role ? '開始對局' : !On.up ? '等對手加入' : On.ready[0] ? '取消準備' : '準備好了'}</button></div><div class="facade" style="max-width:640px">${N.map((_, i) => wn(D.team[i] ?? null, i, { empty: 1 })).join('')}</div><p class="mut" style="margin-top:14px">點角色依序住進 1～4 號，再點一次搬走。帶一兩個紅色或黃色，才有辦法打聽對手。</p></section>
 <section class="pick">${G.COLORS.map((c, i) => `<div><h3>${c}色：${G.KIND[i]}</h3>${R.map((k, r) => k.c === i ? roleCard(r, `data-t="${r}" aria-pressed="${D.team.includes(r)}"`) : '').join('')}</div>`).join('')}</section></main>`;
+}
+function roomHtml() {
+  const p = (av, n, ok, t) => `<div class="pl">${av == null ? '<div class="q">？</div>' : `<div>${Art.foe(av)}</div>`}<div><b>${n}</b><span>${ok ? '準備好了' : t}</span></div></div>`;
+  return `<section><div class="row"><h2>房間 ${On.code}</h2>${On.role === 'host' ? '<button class="go" data-go="link">複製邀請連結</button>' : ''}</div>${On.role === 'host' && !On.up ? `<p class="mut" style="margin-top:8px;overflow-wrap:anywhere;user-select:all">${On.link()}</p>` : ''}${On.msg ? `<p class="msg" role="status">${On.msg}</p>` : ''}
+<div class="pls">${p(Cfg.av || 0, `${Cfg.name || '你'}（你）`, On.ready[0], '還在選角色')}${p(On.foe ? On.foe.av : null, On.foe ? On.foe.name : '等朋友加入', On.ready[1], On.up ? '還在選角色' : '還沒連上')}</div></section>`;
 }
 function start() { ui = {}; D.notes = {}; D.S = G.create([D.team, G.aiTeam()]); view = 'play'; seen = 0; scrollTo(0, 0); render(); }
 
@@ -129,18 +140,18 @@ function sfx(S) { // 播放新事件的音效，並決定要動哪扇窗
   if (snd) Sound.play(snd); else if (fresh && S.pend && S.pend.type === 'turn' && S.pend.who === 0) Sound.play('turn'); return { F, mood };
 }
 function render() {
-  if (view !== 'play') return; const S = D.S, [me, op] = S.P, q = S.pend, my = q && q.who === 0, { F, mood } = sfx(S); Sound.tense(!S.over && (G.alive(me).length < 2 || G.alive(op).length < 2));
+  if (view !== 'play') return; const S = D.S, [me, op] = S.P, q = S.pend, my = q && q.who === 0 && !On.wait, { F, mood } = sfx(S); Sound.tense(!S.over && (G.alive(me).length < 2 || G.alive(op).length < 2));
   const T = my && q.type === 'turn', ask = ui.r != null ? R[ui.r].ask : '', pf = i => my && (q.type === 'peek' ? q.opts.some(o => o.s === i) : T && (ui.m === 'guess' ? !op.out[i] && op.seal !== i : ask === 'slot' && G.argOk(S, 0, ui.r, i))), pm = i => my && (q.type === 'flip' ? q.opts.some(o => o.s === i) : T && /^own/.test(ask) && !me.open[i] && !me.out[i]);
   const lu = S.log.filter(e => e.who === 1 && e.t === 'use').pop(), sy = document.scrollingElement.scrollTop, lt = $('log') ? 1 : 0;
-  $('app').innerHTML = top_(`<span>第 ${Math.min(S.round, G.MAX_ROUND)} 輪</span><button class="ghost" data-go="pause">選單</button>`) + `<main id="play"><div class="tb"><div class="fh"><div>${Art.foe(D.persona, !my && !S.over ? 'think' : mood)}</div><div><div class="row"><h2>${foe()}</h2>${tags(op)}</div><p class="say" style="margin-top:6px">${S.over ? (S.over.win === 1 ? '「承讓了。」' : '「算你厲害。」') : lu ? SAY[D.persona](chip(lu.r)) : IDLE[D.persona]}</p>${usedHtml(S)}</div></div>
+  $('app').innerHTML = top_(`<span>第 ${Math.min(S.round, G.MAX_ROUND)} 輪</span><button class="ghost" data-go="pause">選單</button>`) + `<main id="play"><div class="tb"><div class="fh"><div>${Art.foe(On.role ? (On.foe ? On.foe.av : 0) : D.persona, !my && !S.over ? 'think' : mood)}</div><div><div class="row"><h2>${foe()}</h2>${tags(op)}</div><p class="say" style="margin-top:6px">${On.role ? (On.say ? `「${On.say}」` : '……') : S.over ? (S.over.win === 1 ? '「承讓了。」' : '「算你厲害。」') : lu ? SAY[D.persona](chip(lu.r)) : IDLE[D.persona]}</p>${usedHtml(S)}</div></div>
 <div class="facade fx" id="foeC">${N.map((_, i) => wn(op.open[i] || op.out[i] || S.over ? op.team[i] : null, i, { btn: pf(i) && '選對手 ', out: op.out[i], seal: op.seal === i, sel: ui.m === 'guess' && ui.slot === i || ask === 'slot' && ui.a === i, em: op.out[i] ? '出局' : op.open[i] ? '翻開' : '', cls: F['1-' + i] })).join('')}</div>
-<section id="act"><div id="news" aria-live="polite">${S.log.slice(-3).map(e => `<p>${line(e, S.over)}</p>`).join('')}</div>${S.over ? overHtml(S) : my ? prompt_(S, q) : `<p class="mut">${foe()}正在想……</p>`}</section>
+<section id="act"><div id="news" aria-live="polite">${S.log.slice(-3).map(e => `<p>${line(e, S.over)}</p>`).join('')}</div>${S.over ? overHtml(S) : my ? prompt_(S, q) : `<p class="mut">${On.wait ? '送出中……' : `${foe()}正在想……`}</p>`}${On.role ? `${On.msg ? `<p class="msg" role="status">${On.msg}</p>` : ''}<div class="says"><span class="mut">喊話</span>${SAYS.map((t, i) => `<button class="ghost" data-say="${i}">${t}</button>`).join('')}</div>` : ''}</section>
 <div class="fx row"><h2>你的公寓</h2>${tags(me)}</div><div class="facade fx" id="meC">${N.map((_, i) => wn(me.team[i], i, { btn: pm(i) && '選自己 ', half: !me.open[i] && !me.out[i], out: me.out[i], seal: me.seal === i, sel: ask === 'own1' && ui.a === i || ask === 'own2' && (ui.a || []).includes(i), em: me.out[i] ? '出局' : me.open[i] ? '翻開' : '', cls: F['0-' + i] })).join('')}</div></div>
 <aside id="side"><section><h2>推理筆記</h2><p class="mut">點格子切換 ✕、？、○。${Cfg.auto ? '淡色是系統幫你記的確定線索。' : ''}</p><table id="note">${noteHtml()}</table>${S.log.some(e => e.who === 1 && e.t === 'use' && e.r === 9) ? '<p class="mut" style="margin-top:6px">對手用過工人，你自己標的位置可能已經不準。</p>' : ''}</section><section><h2>對局紀錄</h2><div id="log" tabindex="0">${S.log.map(e => `<div>${e.round}. ${line(e, S.over)}</div>`).join('')}</div></section></aside></main>`;
   $('log').scrollTop = 1e6; if (lt) document.scrollingElement.scrollTop = sy; save(); clearTimeout(timer);
-  if (!S.over && !my && !$('dlg').open) timer = setTimeout(() => step(G.think(S, D.persona)), [0, 2400, 1500, 700][Cfg.speed]);
+  if (!On.role && !S.over && !my && !$('dlg').open) timer = setTimeout(() => step(G.think(S, D.persona)), [0, 2400, 1500, 700][Cfg.speed]);
 }
-function step(m) { const S = D.S; G.act(S, m); ui = {}; if (S.over) { D.rec.n++; if (S.over.win === 0) D.rec.w++; } render(); }
+function step(m) { if (On.role) return On.act(m); const S = D.S; G.act(S, m); ui = {}; if (S.over) { D.rec.n++; if (S.over.win === 0) D.rec.w++; } render(); }
 function prompt_(S, q) {
   const bs = f => `<div class="row">${q.opts.map((o, i) => `<button data-i="${i}">${f(o)}</button>`).join('')}</div>`;
   if (q.type === 'doubt') { const t = argT(q.r, S.use.a ?? 0); return `<h3>${foe()}說他有${chip(q.r)}${R[q.r].c < 2 || q.r === 11 ? `，要用在：${t}` : ''}。你信嗎？</h3><p class="mut">${chip(q.r)}：${R[q.r].d}</p><div class="row"><button class="go" data-i="0">相信，讓他用</button><button class="k0" data-i="1">質疑，他在騙人</button></div>`; }
@@ -162,13 +173,16 @@ function prompt_(S, q) {
   if (ui.m === 'guess') { h += `<p class="mut">${ui.slot == null ? '先點上面對手的一扇窗，再選角色。' : `對手的 ${ui.slot + 1} 號窗是誰？`}</p>`; if (ui.slot != null) h += grid(r => ck('g', r, ui.g === r)) + `<div><button class="go" data-ok="guess" ${ui.g == null ? 'disabled' : ''}>${ui.g == null ? '選一個角色' : `猜 ${ui.slot + 1} 號是${chip(ui.g)}`}</button></div>`; }
   return h;
 }
-function overHtml(S) { const s = S.stat[0], w = S.over.win; return `<p class="win">${w < 0 ? '平手' : w === 0 ? '你贏了' : '你輸了'}</p><p>這局 ${Math.min(S.round, G.MAX_ROUND)} 輪。你猜了 ${s.guess} 次，中 ${s.hit} 次；假裝 ${s.bluff} 次，被抓 ${s.caught} 次；質疑 ${s.doubt} 次，抓到 ${s.doubtHit} 次。對手假裝了 ${S.stat[1].bluff} 次。</p><div class="row"><button class="go" data-go="again">再來一局</button><button data-go="restart">換隊伍或對手</button><button data-go="menu">回主畫面</button><button class="ghost" data-x="copy">複製這局紀錄</button></div>`; }
+function overHtml(S) { const s = S.stat[0], w = S.over.win; return `<p class="win">${w < 0 ? '平手' : w === 0 ? '你贏了' : '你輸了'}</p><p>這局 ${Math.min(S.round, G.MAX_ROUND)} 輪。你猜了 ${s.guess} 次，中 ${s.hit} 次；假裝 ${s.bluff} 次，被抓 ${s.caught} 次；質疑 ${s.doubt} 次，抓到 ${s.doubtHit} 次。對手假裝了 ${S.stat[1].bluff} 次。</p>${On.role && On.ready[1] ? `<p class="msg">${foe()}已經準備好再來一局了。</p>` : ''}<div class="row"><button class="go" data-go="again">再來一局</button>${On.role ? '' : '<button data-go="restart">換隊伍或對手</button>'}<button data-go="menu">${On.role ? '離開房間' : '回主畫面'}</button><button class="ghost" data-x="copy">複製這局紀錄</button></div>`; }
 
 // ---------- 操作 ----------
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return; const d = b.dataset; Sound.unlock();
   if (b.closest('#menu,#dlg,.top,.wrap') || d.m || d.r || d.q || d.c || d.g || d.n) Sound.play('click');
   if (d.go) return GO[d.go]();
+  if (d.say) return On.speak(+d.say);
+  if (d.av) { Cfg.av = +d.av; saveCfg(); document.querySelectorAll('.av').forEach(x => x.setAttribute('aria-pressed', x === b)); return; }
+  if (On.role && On.ready[0] && (d.t || d.x === 'rand' || d.x === 'clear')) return toast('先按「取消準備」才能換角色');
   if (d.cfg) { Cfg[d.cfg] = JSON.parse(d.v); saveCfg(); return settings(); }
   if (d.full) { const p = d.full === '1' ? document.documentElement.requestFullscreen?.() : document.fullscreenElement && document.exitFullscreen(); if (d.full === '1' && !p) toast('這個瀏覽器不支援全螢幕'); else p?.catch?.(() => toast('這裡不能切換全螢幕')); return; }
   if (d.p) { D.persona = +d.p; save(); return setup(); }
@@ -176,13 +190,15 @@ document.addEventListener('click', e => {
   if (d.x === 'rand') { D.team = G.aiTeam(); save(); return setup(); } if (d.x === 'clear') { D.team = []; save(); return setup(); } if (d.x === 'start') return start();
   if (d.x === 'copy') { const S = D.S, t = `四格心戰 ${VERSION} 對手：${foe()}\n你的四格：${S.P[0].team.map(chip).join('、')}\n對手的四格：${S.P[1].team.map(chip).join('、')}\n` + S.log.map(x => `${x.round}. ${line(x, 1)}`).join('\n'); (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast('已複製這局紀錄'), () => toast('無法複製，請直接選取對局紀錄')); return; }
   if (d.n) { const s = ['', '✕', '？', '○']; D.notes[d.n] = s[(s.indexOf(D.notes[d.n] || '') + 1) % 4]; save(); $('note').innerHTML = noteHtml(); return document.querySelector(`[data-n="${d.n}"]`).focus(); }
-  if (view !== 'play' || !D.S.pend || D.S.pend.who !== 0) return; const q = D.S.pend;
+  if (view !== 'play' || !D.S.pend || D.S.pend.who !== 0 || On.wait) return; const q = D.S.pend;
   if (d.i) return step({ i: +d.i });
   if (d.s) { const s = +d.s; if (q.type !== 'turn') return step({ i: q.opts.findIndex(o => o.s === s) }); if (ui.m === 'guess') ui.slot = s; else if (R[ui.r].ask === 'own2') { const a = ui.a || []; ui.a = a.includes(s) ? a.filter(x => x !== s) : a.length < 2 ? a.concat(s) : a; } else ui.a = s; return render(); }
   if (d.m) { ui = { m: d.m }; return render(); } if (d.r) { ui = { m: 'use', r: +d.r }; return render(); } if (d.c) { ui.a = +d.c; return render(); } if (d.g) { ui.g = +d.g; return render(); }
   if (d.q) { const r = +d.q, n = { roles3: 3, roles2: 2, role: 1 }[R[ui.r].ask]; if (n === 1) ui.a = r; else { const a = ui.a || []; ui.a = a.includes(r) ? a.filter(x => x !== r) : a.length < n ? a.concat(r) : a; } return render(); }
   if (d.ok === 'use') return step({ k: 'use', r: ui.r, a: ui.a }); if (d.ok === 'guess') return step({ k: 'guess', slot: ui.slot, r: ui.g });
 });
-document.addEventListener('input', e => { const m = /^v-(\w+)$/.exec(e.target.id); if (m) { Cfg[m[1]] = +e.target.value; $('n-' + m[1]).textContent = e.target.value; saveCfg(); } });
+document.addEventListener('input', e => { if (e.target.id === 'nick') { Cfg.name = e.target.value.replace(/[<>&"'`]/g, '').slice(0, 10); return saveCfg(); } const m = /^v-(\w+)$/.exec(e.target.id); if (m) { Cfg[m[1]] = +e.target.value; $('n-' + m[1]).textContent = e.target.value; saveCfg(); } });
 document.addEventListener('visibilitychange', () => Sound.hide(document.hidden));
-saveCfg(); menu();
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'code') GO.join(); });
+addEventListener('beforeunload', e => { if (On.role === 'host' && On.S && !On.S.over) e.preventDefault(); });
+saveCfg(); menu(); if (On.room()) GO.online(); // 打開邀請連結
