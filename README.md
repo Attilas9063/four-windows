@@ -18,3 +18,7 @@
 4. `js/ui.js`：選單和對局畫面。
 5. `js/online.js`：雙人連線。使用 PeerJS（MIT 授權，放在 `js/lib`）。
 6. `tools/sim.js`：讓電腦互打，檢查平衡。用法：`node tools/sim.js 200`
+
+## 作者
+
+[Attilas](https://attilas9063.github.io)
